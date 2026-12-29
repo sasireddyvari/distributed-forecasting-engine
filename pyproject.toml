@@ -4,13 +4,14 @@ build-backend = 'setuptools.build_meta'
 
 [project]
 name = 'distributed-forecasting-engine'
-version = '0.1.0'
+version = '0.2.0'
 requires-python = '>=3.11'
 dependencies = []
 
 [project.optional-dependencies]
 dev = ['pytest>=8,<10', 'numpy>=1.26,<3']
-classical = ['statsmodels>=0.14,<1', 'lightgbm>=4,<5', 'xgboost>=2,<4']
+classical = ['scikit-learn>=1.4,<2', 'statsmodels>=0.14,<1', 'lightgbm>=4,<5', 'xgboost>=2,<4']
+pycaret = ['pycaret==3.3.2', 'joblib==1.3.2', 'numpy>=1.26,<1.27', 'pandas>=1.5,<2.2']
 prophet = ['prophet>=1.1,<2']
 ray = ['ray>=2,<3']
 tracking = ['mlflow>=2,<4']

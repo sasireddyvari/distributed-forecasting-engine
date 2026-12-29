@@ -8,7 +8,7 @@ A deterministic-first forecasting engine for multiple time series, with rolling-
 flowchart TD
     A[Series portfolio] --> B[Local process pool or Ray tasks]
     B --> C[Rolling training and validation windows]
-    C --> D[Statistical / ML / foundation candidates]
+    C --> D[PyCaret regression / time series / custom candidates]
     D --> E[MAE, WAPE, MAPE, RMSE and bias]
     E --> F[Select or blend per series]
     F --> G[Independent final holdout evaluation]
@@ -25,6 +25,7 @@ flowchart TD
 - Developed parallel execution using local processes and optional Ray task dispatch.
 - Integrated statistical and boosting adapters for Holt-Winters exponential smoothing, ARIMA, Prophet, LightGBM and XGBoost.
 - Added adapters for preloaded Chronos-2 and TimesFM 2.5 models, residual-based uncertainty bands, bottom-up point forecast reconciliation and optional MLflow logging.
+- Integrated dynamic discovery of PyCaret regression and time-series model registries, recursive lag forecasting and per-model failure reporting.
 - Established automated tests and a reproducible synthetic benchmark.
 
 ## Advantages and trade-offs
@@ -37,7 +38,7 @@ flowchart TD
 | Pluggable models | Compare statistical, boosting and foundation models on the same windows |
 | Local processes or Ray tasks | Execute independent series in parallel |
 
-WAPE uses the sum of absolute actual values; it is undefined for all-zero targets. MAPE excludes zero actuals. Bias is mean forecast minus actual. All model candidates are evaluated on the same windows; a failed candidate raises an error rather than silently changing the comparison set.
+WAPE uses the sum of absolute actual values; it is undefined for all-zero targets. MAPE excludes zero actuals. Bias is mean forecast minus actual. All model candidates are evaluated on the same windows; the core engine raises on failed candidates by default. The AutoML path records validation failures and ranks only candidates that completed every selection fold. A selected-model failure during holdout or final fitting raises an error.
 
 ## Installation and usage
 
@@ -59,6 +60,37 @@ print(results['site-1'].weights, results['site-1'].point)
 ```
 
 For local multi-process execution, use `workers=2` or higher from a guarded script entry point (`if __name__ == '__main__':`). For Ray, install `.[ray]`, initialize Ray explicitly with the intended cluster configuration, then pass `backend='ray', workers=4`. Use serializable model configurations; the worker count limits outstanding Ray tasks. Live Ray cluster execution requires a configured environment.
+
+## PyCaret AutoML — regression and time series
+
+Use Python 3.11 in a dedicated environment for the pinned PyCaret 3.3.2 API and its dependencies:
+
+```bash
+python3.11 -m venv .venv-automl
+source .venv-automl/bin/activate
+pip install -e '.[dev,pycaret]'
+```
+
+```python
+from forecast_engine import Config
+from forecast_engine.automl import AutoMLConfig, forecast_many_pycaret
+
+series = {'site-1': [100 + i * 0.5 + (i % 7) * 3 for i in range(120)]}
+results = forecast_many_pycaret(
+    series, Config(horizon=7, min_train=56),
+    AutoMLConfig(lags=7, seasonal_period=7), workers=1,
+)
+result = results['site-1']
+print(sorted(result.validation.items(), key=lambda item: item[1]['mae']))
+print(result.failures, result.weights, result.holdout, result.point)
+```
+
+The default registry is **all eligible model IDs returned by `models()`** from both PyCaret experiments on the earliest training window. No fixed shortlist or turbo filter is applied. Regression candidates use lag features and recursive prediction; time-series candidates forecast directly. Each candidate is fitted on the full available training prefix using `create_model(cross_validation=False)` and `finalize_model`. The engine performs the outer rolling backtests and keeps the final holdout independent. Registry eligibility depends on the installed libraries and training data; install compatible optional estimators to expand the pool. Candidate names are namespaced (for example, `regression:lr` and `time_series:naive`). Configure explicit `include` or `exclude` tuples only when required.
+
+The engine shares setup per module and origin, logs validation failures in `Forecast.failures`, and compares successful candidates using the same windows. Naive, drift and seasonal baselines remain available; pass `extra_models` for additional adapters such as Chronos-2 and TimesFM. Use local processes or Ray for independent series, with serializable extra model configurations and controlled worker counts. Full-catalog training can be expensive; there is no hard per-model time budget. The PyCaret CI job uses two representative models for a bounded smoke test, not an exhaustive full-catalog run.
+
+- [PyCaret regression API](https://pycaret.readthedocs.io/en/stable/api/regression.html)
+- [PyCaret time-series API](https://pycaret.readthedocs.io/en/stable/api/time_series.html)
 
 ## Model integrations
 
@@ -86,11 +118,12 @@ For tracking, install `.[tracking]`, configure an approved MLflow tracking desti
 
 The synthetic benchmark compares last-value forecasting with adaptive selection over 60 regular trend and weekly seasonal series. It compares serial and two-process outputs for exact equality and evaluates the final seven observations separately from model selection. Example local results: mean per-series holdout WAPE 0.00% adaptive versus 6.64% naive. The synthetic patterns are intentionally simple; these are not production accuracy or scaling guarantees. Process overhead can exceed the cost of these small tasks.
 
-The test suite covers data validation, model selection, holdout separation, ensemble weights, reconciliation, multiprocessing, actual statistical and boosting forecasts, mocked foundation adapter contracts and mocked Ray dispatch. CI installs the classical model extras.
+The test suite covers data validation, model selection, holdout separation, ensemble weights, reconciliation, multiprocessing, actual statistical and boosting forecasts, mocked foundation adapter contracts and mocked Ray dispatch. CI installs the classical model extras; a separate Python 3.11 job exercises the PyCaret integration.
 
 ## Repository structure
 
 - `forecast_engine/core.py` — metrics, models, backtesting, ensembles, parallel execution and aggregation.
+- `forecast_engine/automl.py` — dynamic PyCaret discovery, lag regression and native time-series integration.
 - `forecast_engine/adapters.py` — optional model and tracking integrations.
 - `examples/benchmark.py` — synthetic forecasting benchmark.
 - `tests/` — automated regression tests.

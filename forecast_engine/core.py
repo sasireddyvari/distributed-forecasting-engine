@@ -1,5 +1,5 @@
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from math import ceil, isfinite, sqrt
 from multiprocessing import get_context
 from statistics import mean
@@ -66,6 +66,7 @@ class Forecast:
     point: tuple[float, ...]
     lower: tuple[float, ...]
     upper: tuple[float, ...]
+    failures: dict[str, str] = field(default_factory=dict)
 
 
 def _predict(model, history, horizon):
@@ -80,7 +81,7 @@ def _blend(predictions, weights):
                  for row in zip(*(predictions[k] for k in weights)))
 
 
-def forecast(values, models: dict[str, Model], config=Config()):
+def forecast(values, models: dict[str, Model], config=Config(), *, skip_failed=False):
     y = tuple(float(x) for x in values)
     h = config.horizon
     if not models or not all(map(isfinite, y)) or len(y) < config.min_train + h * (config.folds + 1):
@@ -88,8 +89,22 @@ def forecast(values, models: dict[str, Model], config=Config()):
     # Final horizon is untouched until the model weights are fixed.
     origins = range(len(y) - h * (config.folds + 1), len(y) - h, h)
     actual = tuple(v for end in origins for v in y[end:end + h])
-    predictions = {name: tuple(v for end in origins for v in _predict(model, y[:end], h))
-                   for name, model in models.items()}
+    predictions = {name: [] for name in models}
+    failures = {}
+    # All candidates see identical expanding training prefixes.
+    for end in origins:
+        for name, model in models.items():
+            if name in failures:
+                continue
+            try:
+                predictions[name].extend(_predict(model, y[:end], h))
+            except Exception as exc:
+                if not skip_failed:
+                    raise
+                failures[name] = f'validation origin {end}: {type(exc).__name__}: {exc}'
+                del predictions[name]
+    if not predictions:
+        raise ValueError(f'No candidate completed validation: {failures}')
     scores = {name: metrics(actual, pred) for name, pred in predictions.items()}
     best = min(s['mae'] for s in scores.values())
     chosen = {name: s['mae'] for name, s in scores.items()
@@ -102,7 +117,7 @@ def forecast(values, models: dict[str, Model], config=Config()):
     holdout = _blend({k: _predict(models[k], y[:-h], h) for k in weights}, weights)
     point = _blend({k: _predict(models[k], y, h) for k in weights}, weights)
     return Forecast(weights, scores, metrics(y[-h:], holdout), metrics(y[-h:], naive(y[:-h], h)),
-                    point, tuple(p - radius for p in point), tuple(p + radius for p in point))
+                    point, tuple(p - radius for p in point), tuple(p + radius for p in point), failures)
 
 
 def _job(args):
@@ -114,20 +129,26 @@ def forecast_many(series, models, config=Config(), *, workers=1, backend='local'
     if workers < 1 or backend not in ('local', 'ray'):
         raise ValueError('Invalid execution configuration')
     jobs = [(key, tuple(values), models, config) for key, values in series.items()]
+    return _dispatch(_job, jobs, workers, backend)
+
+
+def _dispatch(job, jobs, workers, backend):
+    if workers < 1 or backend not in ('local', 'ray'):
+        raise ValueError('Invalid execution configuration')
     if backend == 'ray':
         import ray
         if not ray.is_initialized():
             raise RuntimeError('Initialize Ray explicitly before distributed execution')
-        remote_job = ray.remote(_job)
+        remote_job = ray.remote(job)
         # Bound outstanding tasks rather than submitting the entire portfolio at once.
         result = {}
         for start in range(0, len(jobs), workers):
             result.update(ray.get([remote_job.remote(job) for job in jobs[start:start + workers]]))
         return result
     if workers == 1:
-        return dict(map(_job, jobs))
+        return dict(map(job, jobs))
     with ProcessPoolExecutor(max_workers=workers, mp_context=get_context('spawn')) as pool:
-        return dict(pool.map(_job, jobs))
+        return dict(pool.map(job, jobs))
 
 
 def reconcile_bottom_up(forecasts, groups):

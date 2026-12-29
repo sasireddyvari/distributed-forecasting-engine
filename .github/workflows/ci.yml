@@ -6,6 +6,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         python-version: ['3.11', '3.12', '3.13']
     steps:
@@ -16,3 +17,13 @@ jobs:
       - run: pip install -e '.[dev,classical]'
       - run: python -m pytest -q
       - run: python -m examples.benchmark
+  pycaret:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -e '.[dev,pycaret]'
+      - run: python -m pytest -q tests/test_automl.py
