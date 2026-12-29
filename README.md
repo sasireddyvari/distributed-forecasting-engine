@@ -28,7 +28,7 @@ flowchart TD
 - Integrated dynamic discovery of PyCaret regression and time-series model registries, recursive lag forecasting and per-model failure reporting.
 - Established automated tests and a reproducible synthetic benchmark.
 
-## Advantages and trade-offs
+## Forecast selection design
 
 | Design | Benefit |
 | --- | --- |
