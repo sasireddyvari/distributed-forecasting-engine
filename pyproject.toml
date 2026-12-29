@@ -1,0 +1,22 @@
+[build-system]
+requires = ['setuptools>=68']
+build-backend = 'setuptools.build_meta'
+
+[project]
+name = 'distributed-forecasting-engine'
+version = '0.1.0'
+requires-python = '>=3.11'
+dependencies = []
+
+[project.optional-dependencies]
+dev = ['pytest>=8,<10', 'numpy>=1.26,<3']
+classical = ['statsmodels>=0.14,<1', 'lightgbm>=4,<5', 'xgboost>=2,<4']
+prophet = ['prophet>=1.1,<2']
+ray = ['ray>=2,<3']
+tracking = ['mlflow>=2,<4']
+
+[tool.setuptools.packages.find]
+include = ['forecast_engine*']
+
+[tool.pytest.ini_options]
+pythonpath = ['.']
